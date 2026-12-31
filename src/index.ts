@@ -1,14 +1,124 @@
 import { PORTALS, CATEGORIES, getPortal, isPortalId, isPortalFunction, isFunctionForPortal, portalLogo } from "./portals.ts";
-import { summarize, checkReport, WINDOW_MS, type Report } from "./logic.ts";
+import { summarize, checkReport, classifyAuto, WINDOW_MS, type Report, type AutoCheck } from "./logic.ts";
 
 interface Env {
   DB?: D1Database;
   /** Optional secret salt for voter hashing. Set via `wrangler secret put VOTER_SALT`. */
   VOTER_SALT?: string;
+  /** Optional Telegram alert on portal down/up. Set via wrangler secret. */
+  TG_BOT_TOKEN?: string;
+  TG_CHAT_ID?: string;
 }
 
 // Fallback store for local dev without D1. Production uses D1 (see schema.sql).
 const memory: Report[] = [];
+
+// --- Automatic site check (operator ছাড়া) ---
+// Cron every 10 min fetches each portal homepage from the server and
+// stores up/blocked/down. Quota: 144 cron runs/day, 42 subrequests each
+// (free plan allows 50/invocation), 42 D1 upserts per run (~6k/day,
+// free D1 writes 100k/day). No polling from browsers beyond /api/status.
+const AUTO_STALE_MS = 12 * 60 * 1000;
+const autoMemory = new Map<string, AutoCheck>();
+let autoTableReady: Promise<void> | null = null;
+let autoRunning = false;
+
+function ensureAutoTable(env: Env): Promise<void> {
+  if (!env.DB) return Promise.resolve();
+  autoTableReady ??= env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS auto_status (portal TEXT PRIMARY KEY, state TEXT NOT NULL, code INTEGER, ms INTEGER, at INTEGER NOT NULL, fails INTEGER NOT NULL DEFAULT 0)",
+  ).run().then(() => undefined);
+  return autoTableReady;
+}
+
+async function loadAuto(env: Env): Promise<Map<string, AutoCheck>> {
+  if (!env.DB) return autoMemory;
+  await ensureAutoTable(env);
+  const rows = await env.DB.prepare("SELECT portal, state, code, ms, at, fails FROM auto_status")
+    .all<{ portal: string; state: AutoCheck["state"]; code: number | null; ms: number | null; at: number; fails: number }>();
+  return new Map(rows.results.map((r) => [r.portal, r]));
+}
+
+async function checkOne(portal: { id: string; url: string }, prev: AutoCheck | undefined, now: number): Promise<AutoCheck> {
+  const t0 = Date.now();
+  let code: number | null = null;
+  try {
+    const r = await fetch(portal.url, {
+      headers: { ...BROWSER_HEADERS, accept: "text/html,*/*;q=0.8" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(8000),
+    });
+    code = r.status;
+    try { await r.body?.cancel(); } catch {}
+  } catch { code = null; }
+  const state = classifyAuto(code);
+  return { portal: portal.id, state, code, ms: Date.now() - t0, at: now,
+    fails: state === "down" ? (prev?.fails ?? 0) + 1 : 0 };
+}
+
+async function runAutoChecks(env: Env): Promise<void> {
+  if (autoRunning) return;
+  autoRunning = true;
+  try {
+    const now = Date.now();
+    const prev = await loadAuto(env);
+    const results: AutoCheck[] = [];
+    for (let i = 0; i < PORTALS.length; i += 14) {
+      results.push(...await Promise.all(PORTALS.slice(i, i + 14).map((p) => checkOne(p, prev.get(p.id), now))));
+    }
+    // Downtime-by-hour stats (IST): one counter row per portal per hour.
+    const hourIst = new Date(now + 5.5 * 3600 * 1000).getUTCHours();
+    if (!env.DB) { results.forEach((r) => autoMemory.set(r.portal, r)); }
+    else {
+    await ensureAutoTable(env);
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS auto_hourly (portal TEXT NOT NULL, hour INTEGER NOT NULL, total INTEGER NOT NULL DEFAULT 0, down INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (portal, hour))").run();
+    await env.DB.batch(results.map((r) => env.DB!.prepare(
+      "INSERT INTO auto_hourly (portal,hour,total,down) VALUES (?,?,1,?) ON CONFLICT(portal,hour) DO UPDATE SET total=total+1, down=down+excluded.down",
+    ).bind(r.portal, hourIst, r.state === "down" ? 1 : 0)));
+    await env.DB.batch(results.map((r) => env.DB!.prepare(
+      "INSERT INTO auto_status (portal,state,code,ms,at,fails) VALUES (?,?,?,?,?,?) ON CONFLICT(portal) DO UPDATE SET state=excluded.state,code=excluded.code,ms=excluded.ms,at=excluded.at,fails=excluded.fails",
+    ).bind(r.portal, r.state, r.code, r.ms, r.at, r.fails)));
+    }
+    await sendAlerts(env, prev, results);
+  } finally { autoRunning = false; }
+}
+
+/** Telegram খবর: portal পরপর 2 বার down হলে একবার, আবার up হলে একবার।
+ *  Secrets না থাকলে কিছুই পাঠায় না। WhatsApp-এ পাঠানো যায় না (official
+ *  API ছাড়া), Telegram-ই সম্ভব পথ। */
+async function sendAlerts(env: Env, prev: Map<string, AutoCheck>, results: AutoCheck[]): Promise<void> {
+  if (!env.TG_BOT_TOKEN || !env.TG_CHAT_ID) return;
+  const lines: string[] = [];
+  for (const r of results) {
+    const was = prev.get(r.portal);
+    const name = getPortal(r.portal)?.name ?? r.portal;
+    if (r.state === "down" && r.fails === 2) lines.push(`🔴 ${name} — সাইট খুলছে না (অটো check)`);
+    if (r.state === "up" && was?.state === "down" && was.fails >= 2) lines.push(`🟢 ${name} — আবার খুলছে`);
+  }
+  if (!lines.length) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/sendMessage`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: env.TG_CHAT_ID, text: "PortalChalu\n" + lines.join("\n") + "\nportalchalu.rajeshshop.in" }),
+      signal: AbortSignal.timeout(6000),
+    });
+  } catch {}
+}
+
+async function loadWorstHour(env: Env): Promise<Map<string, { hour: number; downRatio: number; total: number }>> {
+  const out = new Map<string, { hour: number; downRatio: number; total: number }>();
+  if (!env.DB) return out;
+  try {
+    const rows = await env.DB.prepare("SELECT portal, hour, total, down FROM auto_hourly WHERE total >= 12 AND down > 0")
+      .all<{ portal: string; hour: number; total: number; down: number }>();
+    for (const r of rows.results) {
+      const ratio = r.down / r.total;
+      const cur = out.get(r.portal);
+      if (ratio >= 0.3 && (!cur || ratio > cur.downRatio)) out.set(r.portal, { hour: r.hour, downRatio: Math.round(ratio * 100), total: r.total });
+    }
+  } catch {}
+  return out;
+}
 
 async function loadReports(env: Env, now: number): Promise<Report[]> {
   if (!env.DB) return memory;
@@ -60,17 +170,22 @@ const json = (data: unknown, status = 200) =>
   });
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async scheduled(_event: ScheduledEvent, env: Env): Promise<void> { await runAutoChecks(env); },
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const now = Date.now();
 
     if (url.pathname === "/api/health" && request.method === "GET") {
-      return json({ ok: true, service: "portalchalu", version: "0.4.2" });
+      return json({ ok: true, service: "portalchalu", version: "0.5.0" });
     }
 
     if (url.pathname === "/api/status" && request.method === "GET") {
-      const reports = await loadReports(env, now);
-      return json({ generatedAt: now, windowMinutes: WINDOW_MS / 60000, portals: summarize(reports, now) });
+      const [reports, auto] = await Promise.all([loadReports(env, now), loadAuto(env)]);
+      const newest = Math.max(0, ...[...auto.values()].map((a) => a.at));
+      if (now - newest > AUTO_STALE_MS) ctx.waitUntil(runAutoChecks(env));
+      const worst = await loadWorstHour(env);
+      const portals = summarize(reports, now).map((p) => ({ ...p, auto: auto.get(p.portal) ?? null, worstHour: worst.get(p.portal) ?? null }));
+      return json({ generatedAt: now, windowMinutes: WINDOW_MS / 60000, autoCheckedAt: newest || null, portals });
     }
 
     if (url.pathname === "/api/report" && request.method === "POST") {
@@ -282,10 +397,11 @@ function page(): string {
         <span class="avatar" aria-hidden="true"><span class="initials">${p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span><img class="plogo" src="${portalLogo(p)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-direct="/logo/${p.id}?v=2" onload="checkLogo(this)" onerror="logoFail(this,'/logo/${p.id}?v=2')"></span>
         <div class="ttl"><h2>${p.name}</h2><p class="sub">${icon(CAT_ICON[p.category], "ic sm")}${p.nameBn} · ${CAT_BN[p.category]}</p>
         <a class="go" href="${p.url}" target="_blank" rel="noopener noreferrer">পোর্টালে যান ${icon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>', "ic sm")}</a></div>
-        <span class="pill" data-pill><span class="dot" data-dot></span><span data-pill-text>রিপোর্ট নেই</span></span>
+        <button class="star" data-star type="button" aria-label="পছন্দের portal উপরে রাখুন" aria-pressed="false">★</button><span class="pill" data-pill><span class="dot" data-dot></span><span data-pill-text>রিপোর্ট নেই</span></span>
       </header>
       <p class="verdict" data-verdict></p>
       <p class="meta" data-count></p>
+      <p class="auto" data-auto></p>
       <div class="fns">
         ${p.functions.map(
           (fn) => `<div class="fn">
@@ -429,7 +545,12 @@ function page(): string {
     background:rgba(11,18,32,.55);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
   .popup[hidden]{display:none}
   .popup-card{max-width:440px;width:100%;border-radius:24px;padding:24px;font-size:16px;position:relative;
-    background:rgba(255,255,255,.88)}
+    background:#ffffff;color:#14213d;backdrop-filter:none;-webkit-backdrop-filter:none;
+    border:1px solid #dbe3ee;box-shadow:0 24px 64px rgba(0,0,0,.45)}
+  @media (prefers-color-scheme: dark){.popup-card{background:#16233a;color:#f2f6fd;border-color:#33465f}}
+  .popup-card p{color:#3d4f6d;font-size:15.5px;line-height:1.65}
+  @media (prefers-color-scheme: dark){.popup-card p{color:#c7d5ea}}
+  .popup-card h2{color:inherit;font-size:21px}
   .popup-card .shield{width:48px;height:48px;border-radius:16px;display:grid;place-items:center;
     background:var(--ok-bg);color:var(--ok);margin-bottom:16px}
   .popup-card .shield .ic{width:24px;height:24px}
@@ -514,10 +635,17 @@ function page(): string {
   .btns .ic.sm{width:14px;height:14px}
   .fn-status{grid-column:1/-1;font-size:11px;color:var(--muted);text-align:left}
   .fn-status:empty{display:none}
+  .auto{display:block;font-size:12px;color:var(--muted);margin:2px 0 4px}
+  .auto:empty{display:none} .auto .ic.sm{width:14px;height:14px}
+  .auto b{font-weight:700} .auto.up b{color:var(--ok)} .auto.down b{color:var(--bad)} .auto.blocked b{color:var(--warn)}
+  .star{background:transparent;border:none;color:var(--grey);font-size:20px;min-height:36px;padding:2px 6px;line-height:1}
+  .star.on{color:#f59e0b}
+  .auto .adot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--grey);margin-right:6px}
+  .auto.up .adot{background:var(--ok)} .auto.down .adot{background:var(--bad)} .auto.blocked .adot{background:var(--warn)}
 </style></head><body>
   <div class="hero"><div class="hero-in">
     <div class="logo"><span class="logo-badge">${icon('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>')}</span><h1>PortalChalu</h1></div>
-    <p>সরকারি পোর্টাল চালু আছে তো? অপারেটরদের live রিপোর্ট — এক ট্যাপে জানান।</p>
+    <p>সরকারি পোর্টাল চালু আছে তো? অটো check + অপারেটরদের live রিপোর্ট — এক ট্যাপে জানান।</p>
     <span class="live"><i></i>LIVE · প্রতি মিনিটে update</span><button class="howlink" id="how-open" type="button">${icon('<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>', "ic sm")}কীভাবে কাজ করে?</button>
   </div></div>
   <main>
@@ -529,7 +657,7 @@ function page(): string {
   </div>
   <div class="grid">${cards}</div>
   <p class="empty" id="empty">${icon('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="m8.5 8.5 5 5M13.5 8.5l-5 5"/>')}<br>কোনো পোর্টাল মিলল না।</p>
-  <p class="foot">${icon('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>', "ic sm")} রিপোর্টগুলো অপারেটরদের নিজের অভিজ্ঞতা, সরকারি ঘোষণা নয়।</p>
+  <p class="foot">${icon('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>', "ic sm")} অটো check শুধু সাইট খুলছে কিনা দেখে — OTP/submit চলছে কিনা অপারেটর রিপোর্টেই বোঝা যায়। সরকারি ঘোষণা নয়।</p>
   </main>
   <div class="popup" id="trust-popup" hidden>
     <div class="popup-card" role="dialog" aria-modal="true" aria-labelledby="trust-title">
@@ -579,6 +707,20 @@ function page(): string {
       card.querySelector("[data-count]").textContent =
         p.operators ? p.operators+" জন অপারেটর · শেষ রিপোর্ট "+ago(p.lastReportAt) : "";
       card.querySelector("[data-verdict]").textContent = verdictText(p);
+      const ae = card.querySelector("[data-auto]");
+      if (p.auto) {
+        const word = {up:"সাইট খুলছে", blocked:"সাইট আছে, বট আটকাচ্ছে", down:"সাইট খুলছে না"}[p.auto.state] || "";
+        ae.className = "auto " + p.auto.state;
+        ae.innerHTML = '<span class="adot"></span>অটো check: <b></b><span></span>';
+        ae.querySelector("b").textContent = word;
+        ae.querySelector("span:last-child").textContent =
+          " · " + ago(p.auto.at) + (p.auto.ms ? " · " + p.auto.ms + "ms" : "") +
+          (p.auto.state === "down" && p.auto.fails > 1 ? " · পরপর " + p.auto.fails + " বার" : "");
+      } else ae.textContent = "";
+      if (p.worstHour) {
+        const h = p.worstHour.hour, label = (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? " AM" : " PM");
+        ae.innerHTML += '<span> · সাধারণত ' + label + '-এর দিকে বেশি বন্ধ থাকে (' + p.worstHour.downRatio + '%)</span>';
+      }
       for (const f of p.functions){
         const el = card.querySelector('[data-fn-status="'+f.fn+'"]');
         if(el) el.textContent = f.operators
@@ -659,6 +801,25 @@ function page(): string {
   popup.addEventListener("click", (e)=>{ if(e.target === popup) closePopup(); });
   document.addEventListener("keydown", (e)=>{ if(e.key === "Escape" && !popup.hidden) closePopup(); });
   document.getElementById("how-open").addEventListener("click", ()=>{ popup.hidden = false; });
+  // পছন্দের portal উপরে (star, এই ফোনেই মনে থাকে)
+  const favs = new Set(JSON.parse(localStorage.getItem("portalchalu-favs") || "[]"));
+  function sortFavs(){
+    const grid = document.querySelector(".grid");
+    [...grid.children].sort((a,b)=>(favs.has(b.dataset.portal)?1:0)-(favs.has(a.dataset.portal)?1:0))
+      .forEach((c)=>grid.appendChild(c));
+    document.querySelectorAll("[data-star]").forEach((b)=>{
+      const on = favs.has(b.closest("[data-portal]").dataset.portal);
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+  document.addEventListener("click", (e)=>{
+    const star = e.target.closest("[data-star]"); if(!star) return;
+    const id = star.closest("[data-portal]").dataset.portal;
+    favs.has(id) ? favs.delete(id) : favs.add(id);
+    localStorage.setItem("portalchalu-favs", JSON.stringify([...favs]));
+    sortFavs(); toast(favs.has(id) ? "পছন্দের তালিকায় যোগ হলো — উপরে থাকবে।" : "পছন্দ থেকে সরানো হলো।");
+  });
+  sortFavs();
   refresh(); setInterval(refresh, 60000);
 </script></body></html>`;
 }

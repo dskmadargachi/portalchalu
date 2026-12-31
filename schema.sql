@@ -14,3 +14,14 @@ CREATE INDEX IF NOT EXISTS idx_reports_voter ON reports (voter, at);
 -- Upgrading a v0.1 database instead of creating fresh:
 --   ALTER TABLE reports ADD COLUMN voter TEXT;
 --   CREATE INDEX idx_reports_voter ON reports (voter, at);
+
+-- Automatic site checks (cron, operator ছাড়া): latest result per portal.
+CREATE TABLE IF NOT EXISTS auto_status (
+  portal TEXT PRIMARY KEY, state TEXT NOT NULL, code INTEGER,
+  ms INTEGER, at INTEGER NOT NULL, fails INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS auto_hourly (
+  portal TEXT NOT NULL, hour INTEGER NOT NULL,
+  total INTEGER NOT NULL DEFAULT 0, down INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (portal, hour)
+);

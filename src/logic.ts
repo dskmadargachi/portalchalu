@@ -176,3 +176,18 @@ export function bestHourIst(reports: Report[]): { hour: number; okRatio: number;
   }
   return best;
 }
+
+/** Automatic site check (no operator needed): server fetches the portal
+ *  homepage on a cron. "up" = page answered, "blocked" = site is there
+ *  but its WAF blocks our checker (403/429 — common on gov portals),
+ *  "down" = 5xx / timeout / DNS failure. Site opening does NOT prove
+ *  OTP/submit works — that stays with operator reports. */
+export type AutoState = "up" | "blocked" | "down" | "unknown";
+export interface AutoCheck { portal: string; state: AutoState; code: number | null; ms: number | null; at: number; fails: number }
+
+export function classifyAuto(code: number | null): AutoState {
+  if (code === null) return "down";
+  if (code === 401 || code === 403 || code === 429) return "blocked";
+  if (code >= 500) return "down";
+  return "up";
+}

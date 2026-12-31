@@ -90,3 +90,22 @@ manual Cloudflare step. The Worker name in `wrangler.toml` must stay
 
 Reports are operators' own experience, not an official government statement.
 MIT licensed. By [rajeshshop.in](https://rajeshshop.in).
+
+## Automatic check (operator ছাড়া) + alerts + favourites (v0.5)
+
+- **Auto check:** Cloudflare Cron every 10 minutes fetches each portal's
+  homepage from the server: `সাইট খুলছে` (up), `সাইট আছে, বট আটকাচ্ছে`
+  (403/429 WAF block), or `সাইট খুলছে না` (5xx/timeout). This only proves
+  the site opens — OTP/submit still needs operator reports.
+  Quota: 144 cron runs/day, 42 subrequests each, ~12k D1 writes/day —
+  inside free limits.
+- **Downtime by hour:** each check increments an IST hourly counter;
+  cards show e.g. "সাধারণত 9 AM-এর দিকে বেশি বন্ধ থাকে (45%)" once
+  enough data exists.
+- **Telegram alert (optional):** set secrets `TG_BOT_TOKEN` and
+  `TG_CHAT_ID` (`wrangler secret put …`, never in chat/repo). A portal
+  down for 2 consecutive checks sends one Telegram message, and one
+  more when it recovers. WhatsApp alerts are not possible without the
+  official WhatsApp Business API.
+- **Favourites:** tap ★ on a card to keep that portal on top
+  (remembered on that phone).

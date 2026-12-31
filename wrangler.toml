@@ -11,3 +11,7 @@ routes = [{ pattern = "portalchalu.rajeshshop.in", custom_domain = true }]
 binding = "DB"
 database_name = "portalchalu"
 database_id = "a0c557d6-bc15-43a4-8083-31894491d556"
+
+# Automatic portal site check every 10 minutes (144 runs/day).
+[triggers]
+crons = ["*/10 * * * *"]

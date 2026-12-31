@@ -123,3 +123,13 @@ test("payment only where it applies; non-applicable reports rejected", () => {
   assert.ok(svmcm.functions.some((f) => f.fn === "upload"));
   assert.equal(svmcm.url, "https://svmcm.wb.gov.in");
 });
+
+import { classifyAuto } from "../src/logic.ts";
+test("auto check classify: up / blocked / down", () => {
+  assert.equal(classifyAuto(200), "up");
+  assert.equal(classifyAuto(302), "up");
+  assert.equal(classifyAuto(403), "blocked");
+  assert.equal(classifyAuto(429), "blocked");
+  assert.equal(classifyAuto(503), "down");
+  assert.equal(classifyAuto(null), "down");
+});
