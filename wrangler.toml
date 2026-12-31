@@ -1,6 +1,8 @@
 name = "portalchalu"
 main = "src/index.ts"
 compatibility_date = "2026-12-31"
+workers_dev = true
+routes = [{ pattern = "portalchalu.rajeshshop.in", custom_domain = true }]
 
 # Create the database once, then paste its id here:
 #   wrangler d1 create portalchalu

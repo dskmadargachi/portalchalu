@@ -61,6 +61,15 @@ npx wrangler secret put VOTER_SALT   # any long random string
 npx wrangler deploy
 ```
 
+## Automatic deploy (GitHub push = deploy)
+
+Connected once in the Cloudflare dashboard (Workers & Pages → portalchalu →
+Settings → Builds → Connect → GitHub → `dskmadargachi/portalchalu`, branch
+`main`, build command: none/empty, deploy command: `npx wrangler deploy`).
+After that, every push to `main` builds and deploys automatically — no
+manual Cloudflare step. The Worker name in `wrangler.toml` must stay
+`portalchalu` to match the dashboard.
+
 ## API
 
 - `GET /api/status` — aggregated status per portal: verdict, confirmed,
