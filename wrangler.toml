@@ -1,0 +1,11 @@
+name = "portalchalu"
+main = "src/index.ts"
+compatibility_date = "2026-12-31"
+
+# Create the database once, then paste its id here:
+#   wrangler d1 create portalchalu
+#   wrangler d1 execute portalchalu --file schema.sql
+[[d1_databases]]
+binding = "DB"
+database_name = "portalchalu"
+database_id = "REPLACE_WITH_D1_ID"

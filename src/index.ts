@@ -1,0 +1,333 @@
+import { PORTALS, FUNCTIONS, isPortalId, isPortalFunction } from "./portals.ts";
+import { summarize, checkReport, WINDOW_MS, type Report } from "./logic.ts";
+
+interface Env {
+  DB?: D1Database;
+  /** Optional secret salt for voter hashing. Set via `wrangler secret put VOTER_SALT`. */
+  VOTER_SALT?: string;
+}
+
+// Fallback store for local dev without D1. Production uses D1 (see schema.sql).
+const memory: Report[] = [];
+
+async function loadReports(env: Env, now: number): Promise<Report[]> {
+  if (!env.DB) return memory;
+  const since = now - WINDOW_MS;
+  const rows = await env.DB.prepare(
+    "SELECT portal, fn, ok, at, voter FROM reports WHERE at >= ? ORDER BY at DESC LIMIT 5000",
+  ).bind(since).all<{ portal: string; fn: Report["fn"]; ok: number; at: number; voter: string | null }>();
+  return rows.results.map((x) => ({
+    portal: x.portal, fn: x.fn, ok: x.ok === 1, at: x.at, voter: x.voter ?? undefined,
+  }));
+}
+
+async function saveReport(env: Env, report: Report): Promise<void> {
+  if (!env.DB) {
+    memory.push(report);
+    if (memory.length > 10000) memory.splice(0, memory.length - 10000);
+    return;
+  }
+  await env.DB.prepare("INSERT INTO reports (portal, fn, ok, at, voter) VALUES (?, ?, ?, ?, ?)")
+    .bind(report.portal, report.fn, report.ok ? 1 : 0, report.at, report.voter ?? null)
+    .run();
+}
+
+/**
+ * Anonymous operator id: a salted hash, never the raw IP or device id.
+ * The browser keeps a random id in localStorage so one operator = one vote;
+ * clearing it still faces the per-IP rate limit below. The salt rotates
+ * daily (IST), so yesterday's hash cannot be linked to today's.
+ */
+async function voterHash(env: Env, request: Request, clientId: string, now: number): Promise<string> {
+  const ip = request.headers.get("cf-connecting-ip") ?? "local";
+  const dayIst = new Date(now + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  const seed = clientId ? `client:${clientId}` : `ip:${ip}|${request.headers.get("user-agent") ?? ""}`;
+  const data = new TextEncoder().encode(`${env.VOTER_SALT ?? "portalchalu"}|${dayIst}|${seed}`);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(digest)].slice(0, 12).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "DENY",
+};
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS },
+  });
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const now = Date.now();
+
+    if (url.pathname === "/api/health" && request.method === "GET") {
+      return json({ ok: true, service: "portalchalu", version: "0.2.0" });
+    }
+
+    if (url.pathname === "/api/status" && request.method === "GET") {
+      const reports = await loadReports(env, now);
+      return json({ generatedAt: now, windowMinutes: WINDOW_MS / 60000, portals: summarize(reports, now) });
+    }
+
+    if (url.pathname === "/api/report" && request.method === "POST") {
+      if (Number(request.headers.get("content-length") ?? 0) > 1024) {
+        return json({ error: "body too large" }, 413);
+      }
+      let body: { portal?: string; fn?: string; ok?: boolean; clientId?: string };
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "invalid json" }, 400);
+      }
+      if (!body.portal || !isPortalId(body.portal)) return json({ error: "unknown portal" }, 400);
+      if (!body.fn || !isPortalFunction(body.fn)) return json({ error: "unknown function" }, 400);
+      if (typeof body.ok !== "boolean") return json({ error: "ok must be true or false" }, 400);
+      const clientId = typeof body.clientId === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(body.clientId)
+        ? body.clientId : "";
+      const voter = await voterHash(env, request, clientId, now);
+      const report: Report = { portal: body.portal, fn: body.fn, ok: body.ok, at: now, voter };
+      const recent = await loadReports(env, now);
+      const guard = checkReport(recent.filter((r) => r.voter === voter), report, now);
+      if (!guard.allowed && guard.reason === "rate-limited") {
+        return json({ error: "too many reports, wait a few minutes" }, 429);
+      }
+      if (guard.allowed) await saveReport(env, report);
+      const portals = summarize(guard.allowed ? [...recent, report] : recent, now);
+      return json({
+        saved: guard.allowed,
+        duplicate: guard.reason === "duplicate",
+        portal: portals.find((p) => p.portal === body.portal),
+      });
+    }
+
+    if (url.pathname === "/" && request.method === "GET") {
+      return new Response(page(), {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...SECURITY_HEADERS },
+      });
+    }
+
+    return json({ error: "not found" }, 404);
+  },
+};
+
+const FN_LABEL: Record<string, string> = {
+  login: "Login", captcha: "Captcha", otp: "OTP", submit: "Submit", payment: "Payment",
+};
+const FN_BN: Record<string, string> = {
+  login: "লগইন", captcha: "ক্যাপচা", otp: "ওটিপি", submit: "সাবমিট", payment: "পেমেন্ট",
+};
+// Lucide-style stroke icons (no emoji), 24x24 viewBox.
+const FN_ICON: Record<string, string> = {
+  login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>',
+  captcha: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  otp: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>',
+  submit: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  payment: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+};
+const icon = (paths: string, cls = "ic") =>
+  `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+
+function page(): string {
+  const cards = PORTALS.map(
+    (p) => `
+    <section class="card" data-portal="${p.id}" data-search="${p.name.toLowerCase()} ${p.nameBn}">
+      <header>
+        <span class="avatar" aria-hidden="true">${p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span>
+        <div class="ttl"><h2>${p.name}</h2><p>${p.nameBn}</p></div>
+        <span class="pill" data-pill><span class="dot" data-dot></span><span data-pill-text>রিপোর্ট নেই</span></span>
+      </header>
+      <p class="verdict" data-verdict></p>
+      <p class="meta" data-count></p>
+      <div class="fns">
+        ${FUNCTIONS.map(
+          (fn) => `<div class="fn">
+            <div class="fn-head">${icon(FN_ICON[fn])}<span>${FN_LABEL[fn]} <small class="bn">${FN_BN[fn]}</small></span>
+            <small class="fn-status" data-fn-status="${fn}"></small></div>
+            <div class="btns">
+              <button class="ok" data-report="${fn}:1" aria-label="${p.name} ${FN_LABEL[fn]} চলছে">${icon('<path d="M20 6 9 17l-5-5"/>', "ic sm")}চলছে</button>
+              <button class="bad" data-report="${fn}:0" aria-label="${p.name} ${FN_LABEL[fn]} চলছে না">${icon('<path d="M18 6 6 18M6 6l12 12"/>', "ic sm")}চলছে না</button>
+            </div></div>`,
+        ).join("")}
+      </div>
+    </section>`,
+  ).join("");
+
+  return `<!doctype html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PortalChalu — পোর্টাল চালু আছে তো?</title>
+<meta name="description" content="সরকারি পোর্টালের login, captcha, OTP, submit, payment এখন চলছে কিনা — কাউন্টার অপারেটরদের live রিপোর্টে।">
+<style>
+  :root{--bg:#eef2f7;--card:#fff;--line:#dbe3ee;--text:#14213d;--muted:#5b6b82;--brand:#1e40af;--brand2:#2563eb;
+    --ok:#15803d;--ok-bg:#e7f6ec;--bad:#b91c1c;--bad-bg:#fdecec;--warn:#b45309;--warn-bg:#fdf3e3;--grey:#64748b;--grey-bg:#eef2f7;
+    --shadow:0 1px 2px rgba(20,33,61,.06),0 8px 24px -12px rgba(20,33,61,.18)}
+  @media (prefers-color-scheme: dark){:root{--bg:#0b1220;--card:#121c2e;--line:#24334d;--text:#e8eef7;--muted:#9db0c9;--brand:#7aa5ff;--brand2:#3b82f6;
+    --ok:#4ade80;--ok-bg:#12291c;--bad:#f87171;--bad-bg:#2e1616;--warn:#fbbf24;--warn-bg:#2c2210;--grey:#94a3b8;--grey-bg:#1a2639;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 28px -14px rgba(0,0,0,.7)}}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--text);line-height:1.5}
+  .ic{width:20px;height:20px;flex:none}.ic.sm{width:17px;height:17px}
+  .hero{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:28px 16px 44px}
+  .hero-in{max-width:920px;margin:0 auto}
+  .logo{display:flex;align-items:center;gap:12px}
+  .logo-badge{width:46px;height:46px;border-radius:13px;background:rgba(255,255,255,.16);display:grid;place-items:center}
+  .logo-badge .ic{width:26px;height:26px}
+  h1{font-size:30px;margin:0;letter-spacing:-.02em}
+  .hero p{margin:10px 0 0;opacity:.92;max-width:620px;font-size:16px}
+  .live{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.16);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600;margin-top:14px}
+  .live i{width:8px;height:8px;border-radius:50%;background:#4ade80;animation:pulse 1.8s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(74,222,128,.55)}70%{box-shadow:0 0 0 7px rgba(74,222,128,0)}100%{box-shadow:0 0 0 0 rgba(74,222,128,0)}}
+  @media (prefers-reduced-motion: reduce){.live i{animation:none}*{transition:none!important}}
+  main{max-width:920px;margin:-26px auto 0;padding:0 14px 52px;position:relative}
+  .how{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px;box-shadow:var(--shadow);display:flex;gap:14px;font-size:14.5px}
+  .how .ic{width:26px;height:26px;color:var(--ok);margin-top:2px}
+  .how b{color:var(--ok)}
+  .search-wrap{position:sticky;top:10px;z-index:5;margin:16px 0 4px}
+  .search-wrap .ic{position:absolute;left:16px;top:50%;transform:translateY(-50%);color:var(--muted)}
+  #search{width:100%;min-height:52px;padding:12px 16px 12px 46px;border-radius:14px;border:1px solid var(--line);
+    background:var(--card);color:var(--text);font-size:16px;box-shadow:var(--shadow);outline:none}
+  #search:focus{border-color:var(--brand2);box-shadow:0 0 0 3px rgba(37,99,235,.25)}
+  .grid{display:grid;grid-template-columns:1fr;gap:14px;margin-top:14px}
+  @media (min-width:760px){.grid{grid-template-columns:1fr 1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow)}
+  header{display:flex;align-items:flex-start;gap:12px}
+  .avatar{width:44px;height:44px;border-radius:12px;flex:none;display:grid;place-items:center;font-weight:800;font-size:15px;
+    background:var(--grey-bg);color:var(--brand);border:1px solid var(--line)}
+  .ttl{min-width:0;flex:1} h2{font-size:17.5px;margin:0;line-height:1.3}
+  .ttl p{margin:2px 0 0;color:var(--muted);font-size:13.5px}
+  .pill{display:inline-flex;align-items:center;gap:7px;border-radius:999px;padding:5px 11px;font-size:12.5px;font-weight:700;
+    background:var(--grey-bg);color:var(--grey);white-space:nowrap}
+  .pill.working{background:var(--ok-bg);color:var(--ok)} .pill.down{background:var(--bad-bg);color:var(--bad)}
+  .pill.mixed{background:var(--warn-bg);color:var(--warn)}
+  .dot{width:9px;height:9px;border-radius:50%;background:currentColor;flex:none}
+  .dot.unconfirmed{opacity:.45}
+  .verdict{margin:12px 0 0;font-size:14.5px;font-weight:600}
+  .meta{margin:2px 0 4px;font-size:13px;color:var(--muted);min-height:18px}
+  .fn{padding:11px 0;border-top:1px solid var(--line)}
+  .fn-head{display:flex;align-items:center;gap:9px;font-weight:600;font-size:15px}
+  .fn-head .ic{color:var(--brand)}
+  .fn-head .bn{color:var(--muted);font-weight:400;font-size:13px}
+  .fn-status{margin-left:auto;color:var(--muted);font-size:12.5px;text-align:right;font-weight:400}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:9px}
+  button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1.5px solid transparent;border-radius:12px;
+    min-height:48px;padding:10px 12px;font-size:15.5px;font-weight:700;cursor:pointer;transition:transform .12s,filter .15s,background .15s}
+  button:hover{filter:brightness(1.06)} button:active{transform:scale(.97)} button:disabled{opacity:.55}
+  button:focus-visible{outline:3px solid var(--brand2);outline-offset:2px}
+  .ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok)}
+  .bad{background:var(--bad-bg);color:var(--bad);border-color:var(--bad)}
+  button.mine.ok{background:var(--ok);color:#fff} button.mine.bad{background:var(--bad);color:#fff}
+  @media (prefers-color-scheme: dark){button.mine.ok{color:#0b1220}button.mine.bad{color:#0b1220}}
+  .foot{color:var(--muted);font-size:13.5px;text-align:center;margin-top:22px}
+  #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,80px);background:#14213d;color:#fff;border-radius:999px;
+    padding:12px 20px;font-size:15px;font-weight:600;box-shadow:0 12px 32px rgba(0,0,0,.35);transition:transform .3s;z-index:20;max-width:92vw;text-align:center}
+  #toast.show{transform:translate(-50%,0)}
+  .empty{display:none;text-align:center;color:var(--muted);padding:36px 0}
+</style></head><body>
+  <div class="hero"><div class="hero-in">
+    <div class="logo"><span class="logo-badge">${icon('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>')}</span><h1>PortalChalu</h1></div>
+    <p>সরকারি পোর্টাল সত্যিই চালু আছে তো? কাউন্টার অপারেটরদের রিপোর্টে live অবস্থা।
+    যেটা চলছে বা চলছে না, এক ট্যাপে জানিয়ে দিন।</p>
+    <span class="live"><i></i>LIVE · প্রতি মিনিটে update</span>
+  </div></div>
+  <main>
+  <div class="how">${icon('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>')}
+    <div><b>ভুল রিপোর্টে ভুল দেখাবে না:</b> একজনের কথায় কোনো পোর্টালকে “বন্ধ” বলা হয় না।
+    কমপক্ষে ৩ জন অপারেটর একমত হলেই অবস্থা নিশ্চিত ধরা হয়, তার আগে “নিশ্চিত নয়” লেখা থাকে।
+    একই লোক বারবার ট্যাপ করলেও একবারই গোনা হয়, আর ৪৫ মিনিটের পুরনো রিপোর্ট নিজে থেকে বাদ হয়ে যায়।
+    ভুল ট্যাপ হলে উল্টো বোতামে ট্যাপ করুন — আগেরটা ঠিক হয়ে যাবে।</div></div>
+  <div class="search-wrap">${icon('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>')}
+    <input id="search" type="search" placeholder="পোর্টাল খুঁজুন… যেমন SVMCM, রেশন, আধার" aria-label="পোর্টাল খুঁজুন"></div>
+  <div class="grid">${cards}</div>
+  <p class="empty" id="empty">কোনো পোর্টাল মিলল না।</p>
+  <p class="foot">রিপোর্টগুলো অপারেটরদের নিজের অভিজ্ঞতা, সরকারি ঘোষণা নয়।</p>
+  </main>
+  <div id="toast" aria-live="polite"></div>
+<script>
+  let clientId = localStorage.getItem("portalchalu-id");
+  if(!clientId){ clientId = crypto.randomUUID(); localStorage.setItem("portalchalu-id", clientId); }
+  const mine = JSON.parse(localStorage.getItem("portalchalu-mine") || "{}");
+  const CONF = {none:"", low:"ভরসা কম", medium:"ভরসা মাঝারি", high:"ভরসা বেশি"};
+  const PILL = {working:"চলছে", mixed:"সমস্যা আছে", down:"বন্ধ", "no-data":"রিপোর্ট নেই"};
+  let toastTimer;
+  function toast(msg){
+    const t = document.getElementById("toast");
+    t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(()=>t.classList.remove("show"), 3200);
+  }
+  function ago(ts){
+    if(!ts) return "";
+    const m = Math.max(0, Math.round((Date.now()-ts)/60000));
+    return m===0 ? "এইমাত্র" : m+" মিনিট আগে";
+  }
+  function verdictText(p){
+    if(p.verdict==="no-data") return "এখনো কোনো রিপোর্ট নেই — আপনি প্রথম জানান।";
+    const word = {working:"চলছে", mixed:"কিছুটা সমস্যা", down:"বন্ধ / চলছে না"}[p.verdict];
+    return p.confirmed
+      ? word+" — নিশ্চিত ("+p.operators+" জন অপারেটর, "+CONF[p.confidence]+")"
+      : word+" হতে পারে — নিশ্চিত নয়, মাত্র "+p.operators+" জনের রিপোর্ট";
+  }
+  async function refresh(){
+    const data = await (await fetch("/api/status")).json();
+    for (const p of data.portals){
+      const card = document.querySelector('[data-portal="'+p.portal+'"]');
+      if(!card) continue;
+      card.querySelector("[data-pill]").className = "pill " + p.verdict;
+      card.querySelector("[data-dot]").className =
+        "dot" + (p.verdict!=="no-data" && !p.confirmed ? " unconfirmed" : "");
+      card.querySelector("[data-pill-text]").textContent =
+        PILL[p.verdict] + (p.verdict!=="no-data" && !p.confirmed ? "?" : "");
+      card.querySelector("[data-count]").textContent =
+        p.operators ? p.operators+" জন অপারেটর · শেষ রিপোর্ট "+ago(p.lastReportAt) : "";
+      card.querySelector("[data-verdict]").textContent = verdictText(p);
+      for (const f of p.functions){
+        const el = card.querySelector('[data-fn-status="'+f.fn+'"]');
+        if(el) el.textContent = f.operators
+          ? ("চলছে "+f.ok+" · চলছে না "+f.fail+" · একমত "+f.agreement+"%"+(f.confirmed?" · নিশ্চিত":""))
+          : "";
+      }
+    }
+    markMine();
+  }
+  function markMine(){
+    document.querySelectorAll("[data-report]").forEach((btn)=>{
+      const [fn, ok] = btn.dataset.report.split(":");
+      const portal = btn.closest("[data-portal]").dataset.portal;
+      btn.classList.toggle("mine", mine[portal+":"+fn] === ok);
+      btn.setAttribute("aria-pressed", mine[portal+":"+fn] === ok ? "true" : "false");
+    });
+  }
+  document.addEventListener("click", async (e)=>{
+    const btn = e.target.closest("[data-report]");
+    if(!btn || btn.disabled) return;
+    const [fn, ok] = btn.dataset.report.split(":");
+    const portal = btn.closest("[data-portal]").dataset.portal;
+    btn.disabled = true;
+    try{
+      const res = await fetch("/api/report",{method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({portal, fn, ok: ok==="1", clientId})});
+      const data = await res.json();
+      toast(res.status===429
+        ? "অনেক রিপোর্ট হয়ে গেছে, একটু পরে আবার চেষ্টা করুন।"
+        : data.duplicate ? "আপনার এই রিপোর্ট আগেই জমা আছে — একবারই গোনা হয়।"
+        : "ধন্যবাদ, রিপোর্ট জমা হয়েছে।");
+      if(res.ok){ mine[portal+":"+fn] = ok; localStorage.setItem("portalchalu-mine", JSON.stringify(mine)); }
+    } finally { btn.disabled = false; }
+    refresh();
+  });
+  document.getElementById("search").addEventListener("input", (e)=>{
+    const q = e.target.value.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll("[data-portal]").forEach((card)=>{
+      const hit = !q || card.dataset.search.includes(q);
+      card.style.display = hit ? "" : "none";
+      if(hit) shown++;
+    });
+    document.getElementById("empty").style.display = shown ? "none" : "block";
+  });
+  refresh(); setInterval(refresh, 60000);
+</script></body></html>`;
+}

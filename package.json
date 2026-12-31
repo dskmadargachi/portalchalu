@@ -1,0 +1,13 @@
+{
+  "description": "Operator-reported, function-level status for Indian government portals (login / captcha / OTP / submit / payment).",
+  "name": "portalchalu",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "test": "node --test test/logic.test.ts"
+  },
+  "type": "module",
+  "version": "0.2.0",
+  "license": "MIT"
+}
