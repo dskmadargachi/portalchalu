@@ -245,6 +245,29 @@ function page(): string {
   #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,80px);background:#14213d;color:#fff;border-radius:999px;
     padding:12px 20px;font-size:15px;font-weight:600;box-shadow:0 12px 32px rgba(0,0,0,.35);transition:transform .3s;z-index:20;max-width:92vw;text-align:center}
   #toast.show{transform:translate(-50%,0)}
+
+  /* Compact layout: more portals in less space, buttons still tap-friendly */
+  .hero{padding:18px 16px 34px} h1{font-size:25px} .hero p{font-size:14.5px;margin-top:6px}
+  .logo-badge{width:38px;height:38px;border-radius:11px} .live{margin-top:9px;padding:3px 10px;font-size:12px}
+  main{max-width:1180px;margin-top:-20px;padding:0 10px 40px}
+  .how{padding:10px 14px;font-size:13.5px;gap:10px} .how .ic{width:20px;height:20px}
+  .search-wrap{margin:10px 0 2px} #search{min-height:46px;font-size:15px}
+  .chips{padding:8px 2px 2px;gap:6px} .chip{min-height:36px;padding:6px 12px;font-size:13.5px}
+  .grid{gap:10px;margin-top:10px}
+  @media (min-width:760px){.grid{grid-template-columns:1fr 1fr}}
+  @media (min-width:1120px){.grid{grid-template-columns:1fr 1fr 1fr}}
+  .card{padding:12px 14px;border-radius:14px}
+  header{gap:9px} .avatar{width:36px;height:36px;border-radius:10px;font-size:13px}
+  h2{font-size:15.5px} .ttl p{font-size:12.5px;margin-top:0}
+  .go{margin-top:4px;padding:3px 9px;font-size:12.5px}
+  .pill{padding:4px 9px;font-size:11.5px}
+  .verdict{margin:8px 0 0;font-size:13.5px} .meta{font-size:12px;min-height:15px;margin:0 0 2px}
+  .fn{display:grid;grid-template-columns:118px 1fr;align-items:center;gap:8px;padding:7px 0}
+  .fn-head{font-size:13.5px;gap:6px;flex-wrap:wrap} .fn-head .ic{width:17px;height:17px}
+  .fn-head .bn{font-size:11.5px} .fn-status{margin-left:0;width:100%;text-align:left;font-size:11px}
+  .btns{margin-top:0;gap:7px}
+  button{min-height:40px;padding:7px 8px;font-size:14px;border-radius:10px}
+  @media (max-width:380px){.fn{grid-template-columns:96px 1fr}}
   .empty{display:none;text-align:center;color:var(--muted);padding:36px 0}
 </style></head><body>
   <div class="hero"><div class="hero-in">
