@@ -8,4 +8,4 @@ compatibility_date = "2026-12-31"
 [[d1_databases]]
 binding = "DB"
 database_name = "portalchalu"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "a0c557d6-bc15-43a4-8083-31894491d556"

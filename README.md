@@ -6,10 +6,22 @@ Generic down-checkers only ping the homepage. A portal can open fine while login
 captcha, OTP, submit, or payment is dead. PortalChalu lets CSC / cyber-cafe
 operators report, in one tap, which part is working and which is not:
 
-- **Login** · **Captcha** · **OTP** · **Submit** · **Payment**
+- **Login** · **Captcha** · **OTP** · **Submit** · **Upload** · **Payment** · **Download** · **Search/Status**
 
-Starting with West Bengal portals: SVMCM, WBPMS certificate, SmartPDS,
-Banglarbhumi, Kanyashree, Aikyashree, e-District, CSC Digital Seva, UIDAI, PAN.
+Only the functions a portal actually has are shown — a free scholarship has
+no payment step, so it gets no payment buttons. Every card links to the
+official portal, and portals are grouped by category (scholarship,
+certificate, welfare, land, jobs, identity, transport, business, health,
+utility) with a filter.
+
+40+ West Bengal + central portals used at CSC / Digital Seva counters:
+SVMCM, Aikyashree, OASIS, Kanyashree, NSP, Student Credit Card, WBCAP,
+WBPMS, e-District, caste & birth/death certificates, SmartPDS ration,
+Lakshmir Bhandar, Swasthya Sathi, Krishak Bandhu, Rupashree, PM-KISAN,
+e-Shram, PMFBY, Jeevan Pramaan, PFMS, Banglarbhumi, property tax, WBSEDCL,
+Employment Bank, WBPSC, Aadhaar, PAN, voter, DigiLocker, passport,
+Sarathi, Vahan, IRCTC, CSC, Udyam, trade licence, GST, income tax, EPFO,
+Ayushman, ABHA.
 
 ## ভুল রিপোর্টে ভুল দেখাবে না (wrong reports can't fake a verdict)
 
@@ -56,7 +68,7 @@ npx wrangler deploy
 - `POST /api/report` — `{ "portal": "svmcm", "fn": "otp", "ok": false, "clientId": "<random id>" }`
   returns the portal's updated status; `duplicate: true` if already counted,
   `429` if rate-limited
-- `GET /api/health` — `{ "ok": true, "version": "0.2.0" }`
+- `GET /api/health` — `{ "ok": true, "version": "0.3.0" }`
 
 ## Roadmap
 

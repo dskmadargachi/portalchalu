@@ -1,4 +1,4 @@
-import { FUNCTIONS, PORTALS, type PortalFunction } from "./portals.ts";
+import { PORTALS, type PortalFunction } from "./portals.ts";
 
 export interface Report {
   portal: string;
@@ -30,6 +30,10 @@ export interface FunctionStatus {
 
 export interface PortalStatus {
   portal: string;
+  name: string;
+  nameBn: string;
+  url: string;
+  category: string;
   verdict: Verdict;
   confirmed: boolean;
   confidence: Confidence;
@@ -110,11 +114,16 @@ export function summarize(reports: Report[], now: number): PortalStatus[] {
   );
   return PORTALS.map((portal) => {
     const mine = recent.filter((r) => r.portal === portal.id);
-    const functions = FUNCTIONS.map((fn) => statusFor(fn, mine.filter((r) => r.fn === fn), now));
+    // Only functions this portal actually has (no payment on a free scholarship).
+    const functions = portal.functions.map((fn) => statusFor(fn, mine.filter((r) => r.fn === fn), now));
     const worst = functions.reduce((acc, f) => (RANK[f.verdict] > RANK[acc.verdict] ? f : acc), functions[0]);
     const operators = new Set(mine.map((r, i) => r.voter ?? `anon-${i}`)).size;
     return {
       portal: portal.id,
+      name: portal.name,
+      nameBn: portal.nameBn,
+      url: portal.url,
+      category: portal.category,
       verdict: mine.length === 0 ? "no-data" : worst.verdict,
       confirmed: mine.length > 0 && worst.confirmed,
       confidence: mine.length === 0 ? "none" : worst.confidence,

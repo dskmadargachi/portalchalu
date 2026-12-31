@@ -90,3 +90,26 @@ test("best hour needs at least 5 reports in that hour", () => {
   const best = bestHourIst(many);
   assert.ok(best && best.okRatio === 1 && best.total === 6);
 });
+
+import { PORTALS, isFunctionForPortal } from "../src/portals.ts";
+
+test("many portals, unique ids, official https links", () => {
+  assert.ok(PORTALS.length >= 40, `only ${PORTALS.length} portals`);
+  assert.equal(new Set(PORTALS.map((p) => p.id)).size, PORTALS.length);
+  for (const p of PORTALS) {
+    assert.ok(p.url.startsWith("https://"), p.id);
+    assert.ok(p.functions.length >= 3, p.id);
+  }
+});
+
+test("payment only where it applies; non-applicable reports rejected", () => {
+  assert.equal(isFunctionForPortal("svmcm", "payment"), false); // free scholarship
+  assert.equal(isFunctionForPortal("wbpms", "payment"), false); // free certificate
+  assert.equal(isFunctionForPortal("irctc", "payment"), true);
+  assert.equal(isFunctionForPortal("banglarbhumi", "payment"), true);
+  assert.equal(isFunctionForPortal("pfms", "submit"), false); // track-only
+  const svmcm = portal([], "svmcm");
+  assert.ok(!svmcm.functions.some((f) => f.fn === "payment"));
+  assert.ok(svmcm.functions.some((f) => f.fn === "upload"));
+  assert.equal(svmcm.url, "https://svmcm.wb.gov.in");
+});

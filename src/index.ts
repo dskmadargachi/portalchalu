@@ -1,4 +1,4 @@
-import { PORTALS, FUNCTIONS, isPortalId, isPortalFunction } from "./portals.ts";
+import { PORTALS, CATEGORIES, isPortalId, isPortalFunction, isFunctionForPortal } from "./portals.ts";
 import { summarize, checkReport, WINDOW_MS, type Report } from "./logic.ts";
 
 interface Env {
@@ -65,7 +65,7 @@ export default {
     const now = Date.now();
 
     if (url.pathname === "/api/health" && request.method === "GET") {
-      return json({ ok: true, service: "portalchalu", version: "0.2.0" });
+      return json({ ok: true, service: "portalchalu", version: "0.3.0" });
     }
 
     if (url.pathname === "/api/status" && request.method === "GET") {
@@ -85,6 +85,7 @@ export default {
       }
       if (!body.portal || !isPortalId(body.portal)) return json({ error: "unknown portal" }, 400);
       if (!body.fn || !isPortalFunction(body.fn)) return json({ error: "unknown function" }, 400);
+      if (!isFunctionForPortal(body.portal, body.fn)) return json({ error: "function not applicable to this portal" }, 400);
       if (typeof body.ok !== "boolean") return json({ error: "ok must be true or false" }, 400);
       const clientId = typeof body.clientId === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(body.clientId)
         ? body.clientId : "";
@@ -115,10 +116,17 @@ export default {
 };
 
 const FN_LABEL: Record<string, string> = {
-  login: "Login", captcha: "Captcha", otp: "OTP", submit: "Submit", payment: "Payment",
+  login: "Login", captcha: "Captcha", otp: "OTP", submit: "Submit", upload: "Upload",
+  payment: "Payment", download: "Download", search: "Search / Status",
 };
 const FN_BN: Record<string, string> = {
-  login: "লগইন", captcha: "ক্যাপচা", otp: "ওটিপি", submit: "সাবমিট", payment: "পেমেন্ট",
+  login: "লগইন", captcha: "ক্যাপচা", otp: "ওটিপি", submit: "সাবমিট", upload: "আপলোড",
+  payment: "পেমেন্ট", download: "ডাউনলোড", search: "খোঁজা / স্ট্যাটাস",
+};
+const CAT_BN: Record<string, string> = {
+  scholarship: "স্কলারশিপ", certificate: "সার্টিফিকেট", welfare: "সরকারি প্রকল্প", land: "জমি",
+  jobs: "চাকরি", identity: "পরিচয়পত্র", transport: "যানবাহন / টিকিট", business: "ব্যবসা / ট্যাক্স",
+  health: "স্বাস্থ্য", utility: "বিল / কর",
 };
 // Lucide-style stroke icons (no emoji), 24x24 viewBox.
 const FN_ICON: Record<string, string> = {
@@ -127,6 +135,9 @@ const FN_ICON: Record<string, string> = {
   otp: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>',
   submit: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   payment: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
 };
 const icon = (paths: string, cls = "ic") =>
   `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
@@ -134,16 +145,17 @@ const icon = (paths: string, cls = "ic") =>
 function page(): string {
   const cards = PORTALS.map(
     (p) => `
-    <section class="card" data-portal="${p.id}" data-search="${p.name.toLowerCase()} ${p.nameBn}">
+    <section class="card" data-portal="${p.id}" data-category="${p.category}" data-search="${p.name.toLowerCase()} ${p.nameBn} ${CAT_BN[p.category]}">
       <header>
         <span class="avatar" aria-hidden="true">${p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span>
-        <div class="ttl"><h2>${p.name}</h2><p>${p.nameBn}</p></div>
+        <div class="ttl"><h2>${p.name}</h2><p>${p.nameBn} · ${CAT_BN[p.category]}</p>
+        <a class="go" href="${p.url}" target="_blank" rel="noopener noreferrer">পোর্টালে যান ${icon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>', "ic sm")}</a></div>
         <span class="pill" data-pill><span class="dot" data-dot></span><span data-pill-text>রিপোর্ট নেই</span></span>
       </header>
       <p class="verdict" data-verdict></p>
       <p class="meta" data-count></p>
       <div class="fns">
-        ${FUNCTIONS.map(
+        ${p.functions.map(
           (fn) => `<div class="fn">
             <div class="fn-head">${icon(FN_ICON[fn])}<span>${FN_LABEL[fn]} <small class="bn">${FN_BN[fn]}</small></span>
             <small class="fn-status" data-fn-status="${fn}"></small></div>
@@ -160,7 +172,7 @@ function page(): string {
 <html lang="bn"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PortalChalu — পোর্টাল চালু আছে তো?</title>
-<meta name="description" content="সরকারি পোর্টালের login, captcha, OTP, submit, payment এখন চলছে কিনা — কাউন্টার অপারেটরদের live রিপোর্টে।">
+<meta name="description" content="সরকারি পোর্টালের login, captcha, OTP, submit, upload, payment, download এখন চলছে কিনা — কাউন্টার অপারেটরদের live রিপোর্টে।">
 <style>
   :root{--bg:#eef2f7;--card:#fff;--line:#dbe3ee;--text:#14213d;--muted:#5b6b82;--brand:#1e40af;--brand2:#2563eb;
     --ok:#15803d;--ok-bg:#e7f6ec;--bad:#b91c1c;--bad-bg:#fdecec;--warn:#b45309;--warn-bg:#fdf3e3;--grey:#64748b;--grey-bg:#eef2f7;
@@ -191,6 +203,14 @@ function page(): string {
   #search{width:100%;min-height:52px;padding:12px 16px 12px 46px;border-radius:14px;border:1px solid var(--line);
     background:var(--card);color:var(--text);font-size:16px;box-shadow:var(--shadow);outline:none}
   #search:focus{border-color:var(--brand2);box-shadow:0 0 0 3px rgba(37,99,235,.25)}
+  .go{display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:13.5px;font-weight:700;color:var(--brand);text-decoration:none;
+    border:1px solid var(--line);border-radius:999px;padding:5px 11px;background:var(--grey-bg)}
+  .go:hover{border-color:var(--brand2)} .go .ic.sm{width:14px;height:14px}
+  .chips{display:flex;gap:8px;overflow-x:auto;padding:12px 2px 4px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{flex:none;min-height:40px;padding:8px 15px;border-radius:999px;border:1px solid var(--line);background:var(--card);
+    color:var(--text);font-size:14px;font-weight:600}
+  .chip.on{background:var(--brand2);border-color:var(--brand2);color:#fff}
   .grid{display:grid;grid-template-columns:1fr;gap:14px;margin-top:14px}
   @media (min-width:760px){.grid{grid-template-columns:1fr 1fr}}
   .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow)}
@@ -241,6 +261,10 @@ function page(): string {
     ভুল ট্যাপ হলে উল্টো বোতামে ট্যাপ করুন — আগেরটা ঠিক হয়ে যাবে।</div></div>
   <div class="search-wrap">${icon('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>')}
     <input id="search" type="search" placeholder="পোর্টাল খুঁজুন… যেমন SVMCM, রেশন, আধার" aria-label="পোর্টাল খুঁজুন"></div>
+  <div class="chips" role="group" aria-label="বিভাগ বাছুন">
+    <button class="chip on" data-cat="">সব (${PORTALS.length})</button>
+    ${CATEGORIES.map((c) => `<button class="chip" data-cat="${c}">${CAT_BN[c]} (${PORTALS.filter((p) => p.category === c).length})</button>`).join("")}
+  </div>
   <div class="grid">${cards}</div>
   <p class="empty" id="empty">কোনো পোর্টাল মিলল না।</p>
   <p class="foot">রিপোর্টগুলো অপারেটরদের নিজের অভিজ্ঞতা, সরকারি ঘোষণা নয়।</p>
@@ -318,15 +342,24 @@ function page(): string {
     } finally { btn.disabled = false; }
     refresh();
   });
-  document.getElementById("search").addEventListener("input", (e)=>{
-    const q = e.target.value.trim().toLowerCase();
+  let activeCat = "";
+  function applyFilter(){
+    const q = document.getElementById("search").value.trim().toLowerCase();
     let shown = 0;
     document.querySelectorAll("[data-portal]").forEach((card)=>{
-      const hit = !q || card.dataset.search.includes(q);
+      const hit = (!q || card.dataset.search.includes(q)) && (!activeCat || card.dataset.category === activeCat);
       card.style.display = hit ? "" : "none";
       if(hit) shown++;
     });
     document.getElementById("empty").style.display = shown ? "none" : "block";
+  }
+  document.getElementById("search").addEventListener("input", applyFilter);
+  document.querySelectorAll("[data-cat]").forEach((chip)=>{
+    chip.addEventListener("click", ()=>{
+      activeCat = chip.dataset.cat;
+      document.querySelectorAll("[data-cat]").forEach((c)=>c.classList.toggle("on", c === chip));
+      applyFilter();
+    });
   });
   refresh(); setInterval(refresh, 60000);
 </script></body></html>`;
