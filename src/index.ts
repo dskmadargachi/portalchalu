@@ -65,7 +65,7 @@ export default {
     const now = Date.now();
 
     if (url.pathname === "/api/health" && request.method === "GET") {
-      return json({ ok: true, service: "portalchalu", version: "0.4.1" });
+      return json({ ok: true, service: "portalchalu", version: "0.4.2" });
     }
 
     if (url.pathname === "/api/status" && request.method === "GET") {
@@ -277,7 +277,7 @@ function page(): string {
     (p) => `
     <section class="card" data-portal="${p.id}" data-category="${p.category}" data-search="${p.name.toLowerCase()} ${p.nameBn} ${CAT_BN[p.category]}">
       <header>
-        <span class="avatar" aria-hidden="true"><span class="initials">${p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span><img class="plogo" src="/logo/${p.id}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(!this.dataset.p){this.dataset.p=1;this.src='${portalLogo(p)}'}else{this.remove()}"></span>
+        <span class="avatar" aria-hidden="true"><span class="initials">${p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span><img class="plogo" src="/logo/${p.id}" alt="" loading="lazy" referrerpolicy="no-referrer" data-direct="${portalLogo(p)}" onload="checkLogo(this)" onerror="logoFail(this,'${portalLogo(p)}')"></span>
         <div class="ttl"><h2>${p.name}</h2><p class="sub">${icon(CAT_ICON[p.category], "ic sm")}${p.nameBn} · ${CAT_BN[p.category]}</p>
         <a class="go" href="${p.url}" target="_blank" rel="noopener noreferrer">পোর্টালে যান ${icon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>', "ic sm")}</a></div>
         <span class="pill" data-pill><span class="dot" data-dot></span><span data-pill-text>রিপোর্ট নেই</span></span>
@@ -287,12 +287,11 @@ function page(): string {
       <div class="fns">
         ${p.functions.map(
           (fn) => `<div class="fn">
-            <div class="fn-head">${icon(FN_ICON[fn])}<span>${FN_LABEL[fn]} <small class="bn">${FN_BN[fn]}</small></span>
-            <small class="fn-status" data-fn-status="${fn}"></small></div>
+            <div class="fn-head">${icon(FN_ICON[fn])}<span>${FN_LABEL[fn]} <small class="bn">${FN_BN[fn]}</small></span></div>
             <div class="btns">
               <button class="ok" data-report="${fn}:1" aria-label="${p.name} ${FN_LABEL[fn]} চলছে">${icon('<path d="M20 6 9 17l-5-5"/>', "ic sm")}চলছে</button>
               <button class="bad" data-report="${fn}:0" aria-label="${p.name} ${FN_LABEL[fn]} চলছে না">${icon('<path d="M18 6 6 18M6 6l12 12"/>', "ic sm")}চলছে না</button>
-            </div></div>`,
+            </div><small class="fn-status" data-fn-status="${fn}"></small></div>`,
         ).join("")}
       </div>
     </section>`,
@@ -490,11 +489,33 @@ function page(): string {
   @media (max-width:380px){.fn{grid-template-columns:96px 1fr}}
   .fn-head{flex-wrap:nowrap} .fn-head>span{display:flex;flex-direction:column;line-height:1.25}
   .fn-status{width:auto}
+
+  /* Tidy pass (Rajesh phone screenshot): no overlap, small buttons,
+     one clean row per function, status on its own line. */
+  .hero{padding:12px 16px 24px} .hero p{font-size:14px}
+  .chip{min-height:38px;font-size:14px;padding:4px 12px}
+  #search{min-height:44px;font-size:15px}
+  .card{padding:12px}
+  header{align-items:center}
+  .avatar{background:linear-gradient(135deg,#dbeafe,#eff6ff)}
+  .plogo{background:transparent;padding:5px;opacity:0;transition:opacity .2s;filter:drop-shadow(0 0 1px rgba(20,33,61,.35))}
+  h2{font-size:18px;line-height:1.25}
+  .verdict{font-size:14px;margin:8px 0 0}
+  .meta{font-size:12px}
+  .fn{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:8px;padding:6px 0}
+  .fn-head{gap:6px;font-size:14px;min-width:0}
+  .fn-head .ic{width:18px;height:18px}
+  .fn-head>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fn-head .bn{font-size:11px}
+  .btns{display:flex;gap:6px}
+  .btns button{min-height:36px;padding:4px 12px;font-size:14px;border-radius:999px;white-space:nowrap}
+  .btns .ic.sm{width:14px;height:14px}
+  .fn-status{grid-column:1/-1;font-size:11px;color:var(--muted);text-align:left}
+  .fn-status:empty{display:none}
 </style></head><body>
   <div class="hero"><div class="hero-in">
     <div class="logo"><span class="logo-badge">${icon('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>')}</span><h1>PortalChalu</h1></div>
-    <p>সরকারি পোর্টাল সত্যিই চালু আছে তো? কাউন্টার অপারেটরদের রিপোর্টে live অবস্থা।
-    যেটা চলছে বা চলছে না, এক ট্যাপে জানিয়ে দিন।</p>
+    <p>সরকারি পোর্টাল চালু আছে তো? অপারেটরদের live রিপোর্ট — এক ট্যাপে জানান।</p>
     <span class="live"><i></i>LIVE · প্রতি মিনিটে update</span><button class="howlink" id="how-open" type="button">${icon('<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>', "ic sm")}কীভাবে কাজ করে?</button>
   </div></div>
   <main>
@@ -540,8 +561,8 @@ function page(): string {
     if(p.verdict==="no-data") return "এখনো কোনো রিপোর্ট নেই — আপনি প্রথম জানান।";
     const word = {working:"চলছে", mixed:"কিছুটা সমস্যা", down:"বন্ধ / চলছে না"}[p.verdict];
     return p.confirmed
-      ? word+" — নিশ্চিত ("+p.operators+" জন অপারেটর, "+CONF[p.confidence]+")"
-      : word+" হতে পারে — নিশ্চিত নয়, মাত্র "+p.operators+" জনের রিপোর্ট";
+      ? word+" — নিশ্চিত ("+p.operators+" জন, "+CONF[p.confidence]+")"
+      : word+" হতে পারে — নিশ্চিত নয় ("+p.operators+" জন)";
   }
   async function refresh(){
     const data = await (await fetch("/api/status")).json();
@@ -610,6 +631,24 @@ function page(): string {
       applyFilter();
     });
   });
+  function logoFail(img, direct){
+    if(!img.dataset.p){ img.dataset.p = 1; img.src = direct; } else img.remove();
+  }
+  function checkLogo(img){
+    // Some portals serve a white/blank favicon: a white box is worse
+    // than initials, so detect near-blank same-origin logos and drop them.
+    try{
+      if(img.naturalWidth <= 2) return logoFail(img, img.dataset.direct || "");
+      const c = document.createElement("canvas"); c.width = c.height = 16;
+      const x = c.getContext("2d"); x.drawImage(img, 0, 0, 16, 16);
+      const d = x.getImageData(0, 0, 16, 16).data;
+      let ink = 0;
+      for(let i = 0; i < d.length; i += 4){
+        if(d[i+3] > 40 && (d[i] < 235 || d[i+1] < 235 || d[i+2] < 235)) ink++;
+      }
+      if(ink < 6) logoFail(img, img.dataset.direct || ""); else img.style.opacity = 1;
+    }catch(e){ img.style.opacity = 1; /* cross-origin direct favicon: keep it */ }
+  }
   const popup = document.getElementById("trust-popup");
   function closePopup(){ popup.hidden = true; localStorage.setItem("portalchalu-trust-seen", "1"); }
   if(!localStorage.getItem("portalchalu-trust-seen")) popup.hidden = false;
