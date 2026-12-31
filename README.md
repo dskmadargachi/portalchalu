@@ -10,7 +10,9 @@ operators report, in one tap, which part is working and which is not:
 
 Only the functions a portal actually has are shown — a free scholarship has
 no payment step, so it gets no payment buttons. Every card links to the
-official portal, and portals are grouped by category (scholarship,
+official portal, each card shows the portal's real logo (its own favicon
+from its official domain, edge-cached via `/logo/<id>`; initials only if
+that fails), and portals are grouped by category (scholarship,
 certificate, welfare, land, jobs, identity, transport, business, health,
 utility) with a filter.
 
@@ -77,7 +79,7 @@ manual Cloudflare step. The Worker name in `wrangler.toml` must stay
 - `POST /api/report` — `{ "portal": "svmcm", "fn": "otp", "ok": false, "clientId": "<random id>" }`
   returns the portal's updated status; `duplicate: true` if already counted,
   `429` if rate-limited
-- `GET /api/health` — `{ "ok": true, "version": "0.3.0" }`
+- `GET /api/health` — `{ "ok": true, "version": "0.4.0" }`
 
 ## Roadmap
 

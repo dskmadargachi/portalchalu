@@ -91,7 +91,17 @@ test("best hour needs at least 5 reports in that hour", () => {
   assert.ok(best && best.okRatio === 1 && best.total === 6);
 });
 
-import { PORTALS, isFunctionForPortal } from "../src/portals.ts";
+import { PORTALS, isFunctionForPortal, portalLogo } from "../src/portals.ts";
+
+test("every portal logo is its real favicon on its official domain", () => {
+  for (const p of PORTALS) {
+    const logo = new URL(portalLogo(p));
+    assert.equal(logo.protocol, "https:", p.id);
+    // Same origin as the official portal URL — never a third-party icon CDN.
+    assert.equal(logo.origin, new URL(p.url).origin, p.id);
+    assert.ok(logo.pathname.length > 1, p.id);
+  }
+});
 
 test("many portals, unique ids, official https links", () => {
   assert.ok(PORTALS.length >= 40, `only ${PORTALS.length} portals`);

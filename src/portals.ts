@@ -89,6 +89,20 @@ export const PORTALS: Portal[] = [
   { id: "abha", name: "ABHA Health ID", nameBn: "আভা হেলথ আইডি", url: "https://abha.abdm.gov.in", category: "health", functions: F("login", "captcha", "otp", "submit", "download") },
 ];
 
+/**
+ * The portal's real logo: its own favicon, served from the portal's
+ * official domain (same origin as its official URL — never a third-party
+ * icon service). If it fails to load (portal down, no favicon), the UI
+ * falls back to initials. A few portals keep their icon at a known
+ * non-standard path on the same official domain.
+ */
+const LOGO_PATH: Record<string, string> = {};
+
+export function portalLogo(portal: Portal): string {
+  const origin = new URL(portal.url).origin;
+  return origin + (LOGO_PATH[portal.id] ?? "/favicon.ico");
+}
+
 export function getPortal(id: string): Portal | undefined {
   return PORTALS.find((p) => p.id === id);
 }

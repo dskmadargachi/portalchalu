@@ -1,4 +1,4 @@
-import { PORTALS, CATEGORIES, isPortalId, isPortalFunction, isFunctionForPortal } from "./portals.ts";
+import { PORTALS, CATEGORIES, getPortal, isPortalId, isPortalFunction, isFunctionForPortal, portalLogo } from "./portals.ts";
 import { summarize, checkReport, WINDOW_MS, type Report } from "./logic.ts";
 
 interface Env {
@@ -65,7 +65,7 @@ export default {
     const now = Date.now();
 
     if (url.pathname === "/api/health" && request.method === "GET") {
-      return json({ ok: true, service: "portalchalu", version: "0.3.0" });
+      return json({ ok: true, service: "portalchalu", version: "0.4.0" });
     }
 
     if (url.pathname === "/api/status" && request.method === "GET") {
@@ -103,6 +103,41 @@ export default {
         duplicate: guard.reason === "duplicate",
         portal: portals.find((p) => p.portal === body.portal),
       });
+    }
+
+    // Real portal logo, fetched from the portal's official domain only
+    // (fixed portal list + fixed icon paths, so no SSRF surface) and
+    // cached hard at the edge. The page first tries the official favicon
+    // directly in the browser; this is the fallback, then initials.
+    const logoMatch = url.pathname.match(/^\/logo\/([a-z0-9-]+)$/);
+    if (logoMatch && request.method === "GET") {
+      const portal = getPortal(logoMatch[1]);
+      if (!portal) return json({ error: "unknown portal" }, 404);
+      const origin = new URL(portal.url).origin;
+      const candidates = [portalLogo(portal), `${origin}/favicon.png`, `${origin}/apple-touch-icon.png`];
+      for (const candidate of [...new Set(candidates)]) {
+        try {
+          const upstream = await fetch(candidate, {
+            headers: { accept: "image/*" },
+            signal: AbortSignal.timeout(4000),
+            cf: { cacheTtl: 604800, cacheEverything: true },
+          } as RequestInit);
+          const type = upstream.headers.get("content-type") ?? "";
+          if (upstream.ok && type.startsWith("image/")) {
+            return new Response(upstream.body, {
+              headers: {
+                "content-type": type,
+                "cache-control": "public, max-age=604800, immutable",
+                ...SECURITY_HEADERS,
+              },
+            });
+          }
+        } catch {
+          // Portal unreachable — try the next icon path, then 404 so the
+          // page falls back to initials.
+        }
+      }
+      return json({ error: "logo unavailable" }, 404);
     }
 
     if (url.pathname === "/" && request.method === "GET") {
@@ -147,7 +182,7 @@ function page(): string {
     (p) => `
     <section class="card" data-portal="${p.id}" data-category="${p.category}" data-search="${p.name.toLowerCase()} ${p.nameBn} ${CAT_BN[p.category]}">
       <header>
-        <span class="avatar" aria-hidden="true">${p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span>
+        <span class="avatar" aria-hidden="true"><span class="initials">${p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span><img class="plogo" src="${portalLogo(p)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(!this.dataset.p){this.dataset.p=1;this.src='/logo/${p.id}'}else{this.remove()}"></span>
         <div class="ttl"><h2>${p.name}</h2><p>${p.nameBn} · ${CAT_BN[p.category]}</p>
         <a class="go" href="${p.url}" target="_blank" rel="noopener noreferrer">পোর্টালে যান ${icon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>', "ic sm")}</a></div>
         <span class="pill" data-pill><span class="dot" data-dot></span><span data-pill-text>রিপোর্ট নেই</span></span>
@@ -216,7 +251,8 @@ function page(): string {
   .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow)}
   header{display:flex;align-items:flex-start;gap:12px}
   .avatar{width:44px;height:44px;border-radius:12px;flex:none;display:grid;place-items:center;font-weight:800;font-size:15px;
-    background:var(--grey-bg);color:var(--brand);border:1px solid var(--line)}
+    background:var(--grey-bg);color:var(--brand);border:1px solid var(--line);position:relative;overflow:hidden}
+  .plogo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:4px;background:#fff}
   .ttl{min-width:0;flex:1} h2{font-size:17.5px;margin:0;line-height:1.3}
   .ttl p{margin:2px 0 0;color:var(--muted);font-size:13.5px}
   .pill{display:inline-flex;align-items:center;gap:7px;border-radius:999px;padding:5px 11px;font-size:12.5px;font-weight:700;
@@ -269,6 +305,62 @@ function page(): string {
   button{min-height:40px;padding:7px 8px;font-size:14px;border-radius:10px}
   @media (max-width:380px){.fn{grid-template-columns:96px 1fr}}
   .empty{display:none;text-align:center;color:var(--muted);padding:36px 0}
+
+  /* App UI Master Prompt redesign: hierarchy (focal = live status + search),
+     8-point grid (4/8/16/24/32/48), only 4 font sizes (32/20/16/12),
+     layered glass, ambient light, one accent (blue), 44pt+ targets.
+     Layout: hero focal -> glass trust card -> sticky glass search/chips ->
+     glass portal cards. Palette: blue accent + neutrals, status green/red
+     only for meaning. Compact kept: function name + buttons one row. */
+  body{background:
+    radial-gradient(90% 420px at 50% -80px,rgba(37,99,235,.38),transparent 70%),
+    radial-gradient(70% 360px at 100% 320px,rgba(37,99,235,.14),transparent 70%),
+    var(--bg)}
+  .hero{background:transparent;color:var(--text);padding:32px 16px 48px}
+  .hero p{font-size:16px;color:var(--muted);margin-top:8px;opacity:1}
+  h1{font-size:32px}
+  .logo-badge{width:48px;height:48px;border-radius:16px;background:var(--brand2);color:#fff;
+    box-shadow:0 8px 24px rgba(37,99,235,.4)}
+  .live{margin-top:16px;padding:4px 12px;font-size:12px;background:rgba(37,99,235,.12);color:var(--brand);
+    border:1px solid rgba(37,99,235,.3)}
+  main{margin-top:-32px;padding:0 16px 48px}
+  .how,.card,#search,.chip{
+    background:rgba(255,255,255,.72);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+    border:1px solid rgba(255,255,255,.65);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 8px 32px -12px rgba(20,33,61,.25)}
+  @media (prefers-color-scheme: dark){
+    .how,.card,#search,.chip{background:rgba(18,28,46,.72);border-color:rgba(255,255,255,.14);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 8px 32px -12px rgba(0,0,0,.6)}
+    .live{background:rgba(122,165,255,.16);border-color:rgba(122,165,255,.35)}
+  }
+  .how{border-radius:16px;padding:16px;gap:16px;font-size:16px}
+  .how .ic{width:24px;height:24px}
+  .search-wrap{margin:16px 0 8px}
+  #search{min-height:48px;font-size:16px;border-radius:16px;padding:12px 16px 12px 48px}
+  .chips{padding:8px 0;gap:8px}
+  .chip{min-height:44px;padding:8px 16px;font-size:16px;border-radius:999px}
+  .chip.on{background:var(--brand2);color:#fff;border-color:var(--brand2)}
+  .grid{gap:16px;margin-top:8px}
+  .card{border-radius:16px;padding:16px}
+  header{gap:16px}
+  .avatar{width:48px;height:48px;border-radius:16px;font-size:16px}
+  h2{font-size:20px}
+  .ttl p{font-size:12px;margin-top:4px}
+  .go{margin-top:8px;padding:4px 12px;font-size:12px;min-height:32px}
+  .pill{padding:4px 12px;font-size:12px}
+  .verdict{margin:16px 0 0;font-size:16px}
+  .meta{font-size:12px;min-height:16px;margin:4px 0 8px}
+  .fn{grid-template-columns:128px 1fr;gap:8px;padding:8px 0}
+  .fn-head{font-size:16px;gap:8px}
+  .fn-head .ic{width:20px;height:20px}
+  .fn-head .bn{font-size:12px}
+  .fn-status{font-size:12px}
+  .btns{gap:8px}
+  button{min-height:48px;padding:8px 16px;font-size:16px;border-radius:16px}
+  .foot{font-size:12px;margin-top:24px}
+  .empty{font-size:16px;padding:32px 0}
+  #toast{font-size:16px;padding:12px 24px;bottom:24px}
+  @media (max-width:380px){.fn{grid-template-columns:104px 1fr}}
 </style></head><body>
   <div class="hero"><div class="hero-in">
     <div class="logo"><span class="logo-badge">${icon('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>')}</span><h1>PortalChalu</h1></div>
