@@ -42,15 +42,21 @@ async function loadAuto(env: Env): Promise<Map<string, AutoCheck>> {
 async function checkOne(portal: { id: string; url: string }, prev: AutoCheck | undefined, now: number): Promise<AutoCheck> {
   const t0 = Date.now();
   let code: number | null = null;
-  try {
-    const r = await fetch(portal.url, {
+  const attempt = async (u: string, ms: number) => {
+    const r = await fetch(u, {
       headers: { ...BROWSER_HEADERS, accept: "text/html,*/*;q=0.8" },
       redirect: "follow",
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(ms),
     });
-    code = r.status;
     try { await r.body?.cancel(); } catch {}
-  } catch { code = null; }
+    return r.status;
+  };
+  try { code = await attempt(portal.url, 12000); }
+  catch {
+    // Homepage heavy/slow: a light favicon answer still proves site is up.
+    try { code = await attempt(new URL(portal.url).origin + "/favicon.ico", 6000); }
+    catch { code = null; }
+  }
   const state = classifyAuto(code);
   return { portal: portal.id, state, code, ms: Date.now() - t0, at: now,
     fails: state === "down" ? (prev?.fails ?? 0) + 1 : 0 };
@@ -709,7 +715,7 @@ function page(): string {
       card.querySelector("[data-verdict]").textContent = verdictText(p);
       const ae = card.querySelector("[data-auto]");
       if (p.auto) {
-        const word = {up:"সাইট খুলছে", blocked:"সাইট আছে, বট আটকাচ্ছে", down:"সাইট খুলছে না"}[p.auto.state] || "";
+        const word = {up:"সাইট খুলছে", blocked:"সাইট আছে, বট আটকাচ্ছে", down:"সাইট খুলছে না", unknown:"সাড়া মেলেনি (ধীর হতে পারে)"}[p.auto.state] || "";
         ae.className = "auto " + p.auto.state;
         ae.innerHTML = '<span class="adot"></span>অটো check: <b></b><span></span>';
         ae.querySelector("b").textContent = word;

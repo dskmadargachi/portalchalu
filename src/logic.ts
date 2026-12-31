@@ -186,7 +186,9 @@ export type AutoState = "up" | "blocked" | "down" | "unknown";
 export interface AutoCheck { portal: string; state: AutoState; code: number | null; ms: number | null; at: number; fails: number }
 
 export function classifyAuto(code: number | null): AutoState {
-  if (code === null) return "down";
+  // Timeout/no answer is NOT proof of down: many WB gov portals are
+  // slow or block Cloudflare's edge IPs. Only a real 5xx is "down".
+  if (code === null) return "unknown";
   if (code === 401 || code === 403 || code === 429) return "blocked";
   if (code >= 500) return "down";
   return "up";

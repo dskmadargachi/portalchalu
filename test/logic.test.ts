@@ -131,5 +131,5 @@ test("auto check classify: up / blocked / down", () => {
   assert.equal(classifyAuto(403), "blocked");
   assert.equal(classifyAuto(429), "blocked");
   assert.equal(classifyAuto(503), "down");
-  assert.equal(classifyAuto(null), "down");
+  assert.equal(classifyAuto(null), "unknown"); // timeout != proven down
 });
