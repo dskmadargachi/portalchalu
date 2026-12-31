@@ -164,7 +164,7 @@ async function tryImage(u: string, referer: string): Promise<{ body: Uint8Array;
     const r = await fetch(u, {
       headers: { ...BROWSER_HEADERS, referer },
       redirect: "follow",
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(4000),
       cf: { cacheTtl: 604800, cacheEverything: true },
     } as RequestInit);
     if (!r.ok) return null;
@@ -211,25 +211,27 @@ async function fetchLogo(portal: { id: string; url: string }): Promise<{ body: U
   const origin = new URL(portal.url).origin;
   const host = new URL(portal.url).hostname;
   const altHost = host.startsWith("www.") ? host.slice(4) : "www." + host;
-  const candidates = [
+  const candidates = [...new Set([
     portalLogo(portal as never),
-    `${origin}/favicon.png`, `${origin}/apple-touch-icon.png`,
+    `${origin}/favicon.png`, `${origin}/favicon.svg`, `${origin}/apple-touch-icon.png`,
     `${origin}/apple-touch-icon-precomposed.png`, `${origin}/images/favicon.ico`,
     `${origin}/assets/favicon.ico`, `${origin}/static/favicon.ico`,
     `https://${altHost}/favicon.ico`, `https://${altHost}/favicon.png`,
-  ];
-  for (const u of [...new Set(candidates)]) {
-    const img = await tryImage(u, portal.url);
-    if (img) return img;
-  }
-  // Declared icon (official homepage may point to its CDN logo).
+  ])];
+  // Everything in parallel, first real image wins. Sequential probing
+  // timed out on slow gov servers, so logos never arrived.
+  const attempts: Promise<{ body: Uint8Array; type: string }>[] = candidates.map((u) =>
+    tryImage(u, portal.url).then((img) => { if (!img) throw new Error("no"); return img; }));
   for (const page of [...new Set([portal.url, origin + "/"])]) {
-    for (const u of await declaredIcons(page)) {
-      const img = await tryImage(u, page);
-      if (img) return img;
-    }
+    attempts.push(declaredIcons(page).then(async (urls) => {
+      for (const u of urls) {
+        const img = await tryImage(u, page);
+        if (img) return img;
+      }
+      throw new Error("no");
+    }));
   }
-  return null;
+  try { return await Promise.any(attempts); } catch { return null; }
 }
 
 const FN_LABEL: Record<string, string> = {
