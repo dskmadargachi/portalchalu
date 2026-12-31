@@ -279,7 +279,7 @@ function page(): string {
     (p) => `
     <section class="card" data-portal="${p.id}" data-category="${p.category}" data-search="${p.name.toLowerCase()} ${p.nameBn} ${CAT_BN[p.category]}">
       <header>
-        <span class="avatar" aria-hidden="true"><span class="initials">${p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span><img class="plogo" src="/logo/${p.id}" alt="" loading="lazy" referrerpolicy="no-referrer" data-direct="${portalLogo(p)}" onload="checkLogo(this)" onerror="logoFail(this,'${portalLogo(p)}')"></span>
+        <span class="avatar" aria-hidden="true"><span class="initials">${p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span><img class="plogo" src="${portalLogo(p)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-direct="/logo/${p.id}?v=2" onload="checkLogo(this)" onerror="logoFail(this,'/logo/${p.id}?v=2')"></span>
         <div class="ttl"><h2>${p.name}</h2><p class="sub">${icon(CAT_ICON[p.category], "ic sm")}${p.nameBn} · ${CAT_BN[p.category]}</p>
         <a class="go" href="${p.url}" target="_blank" rel="noopener noreferrer">পোর্টালে যান ${icon('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>', "ic sm")}</a></div>
         <span class="pill" data-pill><span class="dot" data-dot></span><span data-pill-text>রিপোর্ট নেই</span></span>
