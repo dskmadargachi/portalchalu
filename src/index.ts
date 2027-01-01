@@ -15,8 +15,8 @@ const memory: Report[] = [];
 
 // --- Automatic site check (operator ছাড়া) ---
 // Cron every 10 min fetches each portal homepage from the server and
-// stores up/blocked/down. Quota: 144 cron runs/day, 42 subrequests each
-// (free plan allows 50/invocation), 42 D1 upserts per run (~6k/day,
+// stores up/blocked/down. Quota: 144 cron runs/day, 43 subrequests each
+// (free plan allows 50/invocation), 43 D1 upserts per run (~6k/day,
 // free D1 writes 100k/day). No polling from browsers beyond /api/status.
 const AUTO_STALE_MS = 12 * 60 * 1000;
 const autoMemory = new Map<string, AutoCheck>();
@@ -36,7 +36,8 @@ async function loadAuto(env: Env): Promise<Map<string, AutoCheck>> {
   await ensureAutoTable(env);
   const rows = await env.DB.prepare("SELECT portal, state, code, ms, at, fails FROM auto_status")
     .all<{ portal: string; state: AutoCheck["state"]; code: number | null; ms: number | null; at: number; fails: number }>();
-  return new Map(rows.results.map((r) => [r.portal, r]));
+  // Reclassify rows stored by older code: timeout (code null) is not down.
+  return new Map(rows.results.map((r) => [r.portal, { ...r, state: classifyAuto(r.code) }]));
 }
 
 async function checkOne(portal: { id: string; url: string }, prev: AutoCheck | undefined, now: number): Promise<AutoCheck> {
@@ -182,7 +183,7 @@ export default {
     const now = Date.now();
 
     if (url.pathname === "/api/health" && request.method === "GET") {
-      return json({ ok: true, service: "portalchalu", version: "0.5.0" });
+      return json({ ok: true, service: "portalchalu", version: "0.5.1" });
     }
 
     if (url.pathname === "/api/status" && request.method === "GET") {

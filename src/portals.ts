@@ -50,6 +50,7 @@ export const PORTALS: Portal[] = [
   { id: "krishakbandhu", name: "Krishak Bandhu", nameBn: "কৃষক বন্ধু", url: "https://krishakbandhu.net", category: "welfare", functions: F("login", "otp", "submit", "upload", "search") },
   { id: "rupashree", name: "Rupashree", nameBn: "রূপশ্রী", url: "https://wbrupashree.gov.in", category: "welfare", functions: F("login", "captcha", "submit", "upload", "search") },
   { id: "pmkisan", name: "PM-KISAN", nameBn: "পিএম কিষাণ", url: "https://pmkisan.gov.in", category: "welfare", functions: F("login", "captcha", "otp", "submit", "search", "download") },
+  { id: "wbfr", name: "WB Farmer Registry (AgriStack)", nameBn: "কৃষক রেজিস্ট্রি (Farmer ID)", url: "https://wbfr.agristack.gov.in/farmer-registry-wb/#/", category: "welfare", functions: F("login", "captcha", "otp", "submit", "search", "download") },
   { id: "eshram", name: "e-Shram", nameBn: "ই-শ্রম কার্ড", url: "https://eshram.gov.in", category: "welfare", functions: F("login", "captcha", "otp", "submit", "download") },
   { id: "pmfby", name: "PMFBY Fasal Bima", nameBn: "ফসল বিমা", url: "https://pmfby.gov.in", category: "welfare", functions: APPLY_PAY },
   { id: "jeevanpramaan", name: "Jeevan Pramaan", nameBn: "জীবন প্রমাণ (লাইফ সার্টিফিকেট)", url: "https://jeevanpramaan.gov.in", category: "welfare", functions: F("login", "otp", "submit", "download") },

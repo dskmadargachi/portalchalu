@@ -79,7 +79,7 @@ manual Cloudflare step. The Worker name in `wrangler.toml` must stay
 - `POST /api/report` — `{ "portal": "svmcm", "fn": "otp", "ok": false, "clientId": "<random id>" }`
   returns the portal's updated status; `duplicate: true` if already counted,
   `429` if rate-limited
-- `GET /api/health` — `{ "ok": true, "version": "0.4.0" }`
+- `GET /api/health` — `{ "ok": true, "version": "0.5.1" }`
 
 ## Roadmap
 
@@ -97,7 +97,7 @@ MIT licensed. By [rajeshshop.in](https://rajeshshop.in).
   homepage from the server: `সাইট খুলছে` (up), `সাইট আছে, বট আটকাচ্ছে`
   (403/429 WAF block), or `সাইট খুলছে না` (5xx/timeout). This only proves
   the site opens — OTP/submit still needs operator reports.
-  Quota: 144 cron runs/day, 42 subrequests each, ~12k D1 writes/day —
+  Quota: 144 cron runs/day, 43 subrequests each, ~12k D1 writes/day —
   inside free limits.
 - **Downtime by hour:** each check increments an IST hourly counter;
   cards show e.g. "সাধারণত 9 AM-এর দিকে বেশি বন্ধ থাকে (45%)" once
